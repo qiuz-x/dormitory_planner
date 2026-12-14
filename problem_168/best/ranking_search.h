@@ -8,8 +8,6 @@ struct SearchYear {
     vector<char> locked, transfer, unhappy;
     vector<vector<int>> people, floorCount;
     vector<int> wish;
-
-
 };
 struct RepairJob {
     int first, last;
@@ -21,9 +19,8 @@ struct RankingSearch {
     mt19937 rng;
     vector<SearchYear> years;
     vector<vector<int>> previousPeople, blockRooms, peers, roomJobs;
-    vector<int> previous, unhappyYears, suite, floor, nextDoor, prevDoor;
+    vector<int> previous, unhappyYears, suite, floor;
     vector<RepairJob> jobs;
-    vector<pair<int,int>> active;
     int moveLimit, moveW, openW, repeatW, overloadW, readyW, floorW, repairW;
     int unhappyW, orderW, offerW, peerW;
     int change=0;
@@ -50,13 +47,6 @@ struct RankingSearch {
                 ++ns;
             }
             ++nf;
-        }
-        nextDoor.assign(rooms,-1); prevDoor.assign(rooms,-1);
-        map<pair<int,int>,int> atDoor;
-        for(int r=0;r<rooms;++r) atDoor[{floor[r],c.rooms[r].position}]=r;
-        for(int r=0;r<rooms;++r) {
-            auto it=atDoor.find({floor[r],c.rooms[r].position+1});
-            if(it!=atDoor.end()) { nextDoor[r]=it->second; prevDoor[it->second]=r; }
         }
         peers.resize(n);
         for(const auto& link : sc.at("peer_links")) {
@@ -90,7 +80,6 @@ struct RankingSearch {
                 v.people[r].push_back(i);
                 int old=t?years.back().room[i]:previous[i];
                 if(old>=0 && old!=r) ++v.moves;
-                if(!v.locked[i]) active.push_back({t,i});
                 if(c.students[i].first==v.year) {
                     auto key=make_pair(v.dept[i],c.students[i].gender);
                     if(last.count(key)) { v.prevId[i]=last[key]; v.nextId[last[key]]=i; }
@@ -186,7 +175,6 @@ struct RankingSearch {
     }
     void occupancy(int t,int r,int delta,int before) {
         SearchYear& v=years[t]; int b=c.rooms[r].block;
-
         if(v.beds[r]>=3 && (before==0 || before+delta==0)) {
             int k=v.ready[b]; v.ready[b]+=(before+delta==0)?1:-1;
             change+=readyW*(max(0,v.readyTarget[b]-v.ready[b])-max(0,v.readyTarget[b]-k));
@@ -202,7 +190,6 @@ struct RankingSearch {
     void changeFloor(SearchYear& v,int i,int a,int b) {
         if(floor[a]==floor[b]) return;
         auto& count=v.floorCount[v.dept[i]];
-
         if(--count[floor[a]]==0)
             change-=floorW;
         if(count[floor[b]]++==0)
@@ -230,25 +217,6 @@ struct RankingSearch {
             if(t+1<(int)years.size() && c.survey[k].keep) refreshWish(t+1,k);
         }
     }
-    // Evaluate the whole path first, including the move immediately after the edited interval.
-    int pathDelta(int i,int first,int last,int dest,vector<int>& annual) const {
-        int old=previous[i], proposed=old, count=0, nextCount=0, delta=0;
-        for(int t=0;t<(int)years.size();++t) {
-            const SearchYear& v=years[t];
-            int r=v.room[i], s=t>=first && t<=last?dest:r;
-            int was=old>=0 && r>=0 && old!=r;
-            int now=proposed>=0 && s>=0 && proposed!=s;
-            annual[t]+=now-was; count+=was; nextCount+=now;
-            if(!v.transfer[i]) {
-                if(was && v.beds[old]>0) delta-=openW;
-                if(now && v.beds[proposed]>0) delta+=openW;
-            }
-            old=r; proposed=s;
-        }
-        if(nextCount>moveLimit) return 100000000;
-        return delta+moveW*(nextCount-count)+repeatW*(nextCount*(nextCount-1)-count*(count-1))/2;
-    }
-    // Price moves on an arbitrary itinerary, including the campus-wide annual budget.
     int itineraryCost(int i,const vector<int>& path,vector<int>& counts) const {
         int old=previous[i], moves=0, loss=0;
         for(int t=0;t<(int)years.size();++t) {
@@ -268,7 +236,7 @@ struct RankingSearch {
     }
     struct Step { int t,i,j,a,b; };
     // Commit a compound change only after scoring all residents' final itineraries.
-    int trySteps(const vector<Step>& steps,bool keep=true,double heat=0,bool* accepted=nullptr,bool force=false,int blockCost=0) {
+    int trySteps(const vector<Step>& steps,bool keep=true,bool uphill=false) {
         if(steps.empty()) return 0;
         vector<int> ids;
         for(const auto& s : steps) {
@@ -277,7 +245,7 @@ struct RankingSearch {
         sort(ids.begin(),ids.end()); ids.erase(unique(ids.begin(),ids.end()),ids.end());
         vector<int> before(years.size()), after(years.size());
         int base=change;
-        long long delta=blockCost;
+        long long delta=0;
         for(int i : ids) delta-=itineraryCost(i,itinerary(i),before);
         for(const auto& s : steps) edit(s.t,s.i,s.j,s.b);
         for(int i : ids) delta+=itineraryCost(i,itinerary(i),after);
@@ -286,9 +254,7 @@ struct RankingSearch {
             delta+=overloadW*(max(0,x+after[t]-before[t])-max(0,x));
         }
         int difference=(int)min(100000000LL,change+delta-base);
-        bool take=keep && ((force && difference<1000000) || difference<=0 || (heat>0 && difference<1000000 && rng()/4294967296.0<exp(-difference/heat)));
-        if(accepted) *accepted=take;
-        if(take) {
+        if(keep && (difference<=0 || (uphill && difference<1000000))) {
             change+=delta;
             for(int t=0;t<(int)years.size();++t) years[t].moves+=after[t]-before[t];
             return difference;
@@ -297,87 +263,81 @@ struct RankingSearch {
         return difference;
     }
 
+    long long variableLoss() const {
+        long long loss=0;
+        for(int i=0;i<(int)c.students.size();++i) {
+            vector<int> counts(years.size());
+            loss+=itineraryCost(i,itinerary(i),counts);
+            loss+=unhappyW*max(0,unhappyYears[i]-1);
+        }
+        for(const auto& v : years) {
+            loss+=overloadW*max(0,v.moves-v.budget);
+            for(int b=0;b<(int)c.blocks.size();++b) loss+=readyW*max(0,v.readyTarget[b]-v.ready[b]);
+            for(const auto& counts : v.floorCount) for(int n : counts) if(n) loss+=floorW;
+            for(int i=0;i<(int)v.room.size();++i) if(v.room[i]>=0) {
+                int r=v.room[i];
+                loss+=v.wish[i];
+                if(v.offered[i]>=0 && v.offered[i]!=r) loss+=offerW;
+                if(v.nextId[i]>=0) loss+=edge(r,v.room[v.nextId[i]]);
+                for(int j : peers[i]) if(j>i && v.room[j]>=0) {
+                    int s=v.room[j];
+                    if(c.rooms[s].block!=c.rooms[r].block) loss+=3*peerW;
+                    else if(floor[s]!=floor[r]) loss+=2*peerW;
+                    else if(suite[s]!=suite[r]) loss+=peerW;
+                }
+            }
+        }
+        for(const auto& job : jobs)
+            if(*min_element(job.occupancy.begin()+job.first,job.occupancy.begin()+job.last+1)>0) loss+=repairW;
+        return loss;
+    }
+    // Add the terms that are constant for within-block search but differ between
+    // parents with different department-to-building assignments.
+    long long totalLoss() const {
+        long long full=variableLoss();
+        const auto& w=c.input.at("weights");
+        for(int t=0;t<(int)years.size();++t) {
+            const auto& v=years[t]; const auto& y=c.input.at("years")[t];
+            vector<int> empty(c.blocks.size()), extended(c.blocks.size()), population(c.blocks.size());
+            vector<set<int>> departments(c.blocks.size());
+            for(int r=0;r<(int)c.rooms.size();++r) empty[c.rooms[r].block]+=v.beds[r]-v.people[r].size();
+            for(int i=0;i<(int)c.students.size();++i) {
+                int r=v.room[i]; if(r<0) continue;
+                int b=c.rooms[r].block;
+                ++population[b]; departments[b].insert(v.dept[i]);
+                if(v.year>=c.students[i].first+4) ++extended[b];
+                const auto& requests=y.at("building_requests");
+                const string& id=c.students[i].id;
+                if(requests.contains(id)) {
+                    const auto& req=requests.at(id); const auto& choices=req.at("blocks");
+                    if(find(choices.begin(),choices.end(),c.blocks[b].id)==choices.end())
+                        full+=w.at("unmet_request").get<int>()*req.at("priority").get<int>();
+                }
+                string department=c.students[i].department;
+                for(int k=0;k<=t;++k) {
+                    const auto& tr=c.input.at("years")[k].at("transfers");
+                    if(tr.contains(id)) department=tr.at(id).get<string>();
+                }
+                const auto& pref=y.at("preferred_blocks"); const auto& gender=c.students[i].gender;
+                if(pref.contains(department) && pref.at(department).contains(gender) &&
+                   pref.at(department).at(gender)!=c.blocks[b].id) full+=w.at("outside_preferred").get<int>();
+            }
+            for(int b=0;b<(int)c.blocks.size();++b) {
+                const string& id=c.blocks[b].id;
+                full-=(int)departments[b].size()*floorW;
+                full+=w.at("reserve_shortfall").get<int>()*max(0,y.at("reserve").at(id).get<int>()-empty[b]-extended[b]);
+                full+=w.at("standby_shortfall").get<int>()*max(0,y.at("standby_beds").at(id).get<int>()-empty[b]);
+                if(population[b] && c.input.at("buildings").at(id).at("temporary").get<bool>())
+                    full+=w.at("temporary_block_year").get<int>();
+            }
+        }
+        return full;
+    }
     void exportPlan(Json& plan) const {
         for(int t=0;t<(int)years.size();++t) {
             auto& row=plan["years"][t]["placements"];
             for(int i=0;i<(int)c.students.size();++i)
                 if(years[t].room[i]>=0) row[c.students[i].id]=c.rooms[years[t].room[i]].id;
         }
-    }
-
-    struct Itineraries {int student,block;vector<int> a,b;};
-    vector<Itineraries> options;
-    int accepted=0;long long tested=0;
-    // Inside this group each student can take either complete itinerary.
-    // Shared beds connect options. Small groups can be enumerated directly.
-    void enumerate(const vector<int>& keys) {
-        if(keys.size()>16 || keys.empty())return;
-        vector<vector<Step>> forward,reverse;
-        for(int k:keys) {
-            const auto& item=options[k];int i=item.student;
-            auto here=itinerary(i);const auto& alt=(here==item.a?item.b:item.a);
-            vector<Step> moves,undo;
-            for(int t=0;t<(int)years.size();++t)if(here[t]!=alt[t]){
-                moves.push_back({t,i,-1,here[t],alt[t]});
-                undo.push_back({t,i,-1,alt[t],here[t]});
-            }
-            forward.push_back(moves);reverse.push_back(undo);
-        }
-        int mask=0,record=0,best=change,over=0;
-        auto flip=[&](int k) {
-            const auto& steps=mask&(1<<k)?reverse[k]:forward[k];
-            for(const Step& s:steps) {
-                const auto& y=years[s.t];
-                over+=((int)y.people[s.b].size()>=y.beds[s.b])-((int)y.people[s.a].size()>y.beds[s.a]);
-            }
-            trySteps(steps,true,0,nullptr,true);mask^=1<<k;
-        };
-        for(unsigned k=1;k<(1u<<keys.size());++k) {
-            flip(__builtin_ctz(k));
-            if(over==0) {++tested;if(change<best){best=change;record=mask;}}
-        }
-        while(mask!=record)flip(__builtin_ctz((unsigned)(mask^record)));
-        if(record)++accepted;
-    }
-    void optimize(Json& plan,const Json& donor) {
-        int h=years.size(),n=c.students.size();
-        vector<vector<int>> target;
-        for(const auto& row:donor.at("years"))target.push_back(c.readRooms(row.at("placements")));
-        vector<int> parent;
-        auto root=[&](int k){while(k!=parent[k]){parent[k]=parent[parent[k]];k=parent[k];}return k;};
-        map<pair<int,int>,int> uses;
-        for(int i=0;i<n;++i) {
-            auto a=itinerary(i),b=a;int block=-1;bool ok=true;
-            for(int t=0;t<h;++t)if(a[t]!=target[t][i]){
-                b[t]=target[t][i];
-                if(a[t]<0 || b[t]<0 || years[t].locked[i] ||
-                   c.rooms[a[t]].block!=c.rooms[b[t]].block || (c.students[i].access && !c.rooms[b[t]].access)) {ok=false;break;}
-                if(block!=-1 && c.rooms[a[t]].block!=block){ok=false;break;}
-                block=c.rooms[a[t]].block;
-            }
-            if(!ok || block<0)continue;
-            vector<int> annual(h);if(itineraryCost(i,b,annual)>=1000000)continue;
-            int k=options.size();parent.push_back(k);options.push_back({i,block,a,b});
-            for(int t=0;t<h;++t)if(a[t]!=b[t])for(int r:{a[t],b[t]}) {
-                auto loc=make_pair(t,r);
-                if(uses.count(loc))parent[root(k)]=root(uses[loc]);
-                else uses[loc]=k;
-            }
-        }
-        map<int,vector<int>> components;
-        for(int k=0;k<(int)parent.size();++k)components[root(k)].push_back(k);
-        for(int sweep=0;sweep<3;++sweep) {
-            int initial=change;
-            for(const auto& g:components)enumerate(g.second);
-            for(auto x=components.begin();x!=components.end();++x)
-                for(auto y=next(x);y!=components.end();++y) {
-                    if(options[x->second.front()].block!=options[y->second.front()].block ||
-                       x->second.size()+y->second.size()>14)continue;
-                    auto keys=x->second;keys.insert(keys.end(),y->second.begin(),y->second.end());enumerate(keys);
-                }
-            if(change==initial)break;
-        }
-        cerr<<"Trajectory components "<<components.size()<<" feasible subsets "<<tested<<" accepted "<<accepted<<" delta "<<change<<"\n";
-        exportPlan(plan);
     }
 };
