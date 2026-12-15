@@ -1,3 +1,6 @@
+#pragma once
+#include "../campus.h"
+
 // Local search on a feasible multi-year plan. Each proposal stays inside one block,
 // so block populations, department block counts and block preferences are invariant.
 #include <cmath>
@@ -339,5 +342,14 @@ struct RankingSearch {
             for(int i=0;i<(int)c.students.size();++i)
                 if(years[t].room[i]>=0) row[c.students[i].id]=c.rooms[years[t].room[i]].id;
         }
+    }
+
+    // Check the incremental cost against a fresh scoring of the whole plan.
+    void finish(Json& plan, long long initial) const {
+        exportPlan(plan);
+        long long score = RankingSearch(c,plan,0).totalLoss();
+        if(score != initial + change || score > initial)
+            throw runtime_error("inconsistent optimization result");
+        cerr << "penalty " << initial << " -> " << score << '\n';
     }
 };
