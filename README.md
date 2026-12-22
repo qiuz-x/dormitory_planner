@@ -1,12 +1,32 @@
 # Dormitory Planner
 
-第 163–167 题均已通过课程检查器。第 168 题的五年总罚分为 **124996**，比上一次发布的 134785 减少 9789 分，越低越好。每题提交对应的 `problem_题号/output1.json`。
+用 C++11 生成第 163–168 题的宿舍安排。第 163–167 题均通过课程检查器。课程原版检查器确认第 168 题的五年总罚分为 **122000**，罚分越低越好。每题提交对应目录的 `output1.json`。
 
-仓库保留 C++11 生成器、优化与合并代码、课程检查器，以及能复用的[实验思路](experiments/README.md)和[测试](tests/run.py)。原始数据、逐人分房结果和最终合并所需的候选数据只保存在本地。
+## 第 168 题的结果
 
-## 编译和运行
+本轮从 124343 降到 122000，净省 **2343 分**。其中新生顺序断点从 1671 减至 1484，单这一项就省了 1309 分。相比上次发布的 124996，累计降低 2996 分。
 
-以下 PowerShell 命令在仓库根目录运行。假设解压的 `problem_163` 至 `problem_168` 文件夹与仓库同级，所有新结果都写入 `build`。
+| 计分项 | 本轮节省的罚分 |
+| --- | ---: |
+| 新生顺序 | 1309 |
+| 室友偏好和重复不满意 | 586 |
+| 延期维修 | 480 |
+| 院系额外占用楼层 | 210 |
+| 同伴距离和变更分房通知 | 162 |
+| 搬迁和未满足的申请 | −404 |
+| **合计** | **2343** |
+
+[生成器](planner.cpp)逐年更新在籍名单和转系信息，先确定楼栋，再安排房间。第 168 题在可行方案上继续优化。
+
+1. [跨年换房](problem_168/corridor.h)把连续住在同一间房的几年一起移动，逐年检查容量和室友组合。
+2. [局部搜索](problem_168/optimizer.h)优先修复新生顺序、同伴距离和住房通知。遇到局部最优时，尝试退火、[延迟接受](experiments/guided.cpp)和[多间房的床位循环](problem_168/bed_cycles.h)。
+3. [候选合并](problem_168/pool.h)把涉及同一学生或同一学年同一房间的变动放在一起试算。各分支可以保留不同的同分布局，合并时用原始权重核算收益。
+
+最终成绩来自多轮搜索和合并。单次运行的结果随起点和随机种子变化。[实验手册](experiments/README.md)记录了各方法的适用场景、运行参数和小规模对照。
+
+## 编译与生成
+
+在仓库根目录用 PowerShell 运行。需要支持 C++11 的 g++。假设课程题包已解压到仓库的上一级目录。示例只向 `build/` 写文件。
 
 ```powershell
 New-Item -ItemType Directory -Force build | Out-Null
@@ -14,42 +34,43 @@ g++ -std=c++11 -O3 planner.cpp -o build/planner.exe
 g++ -std=c++11 -O3 problem_168/merge.cpp -o build/merge.exe
 g++ -std=c++11 -O2 course-tools/tools/check_plan.cpp -o build/check_plan.exe
 
-$n = 165
-./build/planner.exe "../problem_$n/input.json" "build/$n.json"
-./build/check_plan.exe "../problem_$n/input.json" "build/$n.json"
+foreach ($n in 163..167) {
+    ./build/planner.exe "../problem_$n/input.json" "build/$n.json"
+    ./build/check_plan.exe "../problem_$n/input.json" "build/$n.json"
+}
 ```
 
-[生成器](planner.cpp)逐年处理在籍名单和转专业信息。先按院系、性别和同住要求分楼，再考虑床位、固定安排、无障碍需求和搬迁上限分房。改动 `$n` 即可切换题目。
-
-## 第 168 题
-
-从原始输入运行时，生成器先构造可行解，默认再优化一轮。也可以用自己的可行解继续搜索。下例用种子 17 搜索一轮，最后将两份候选的独立改进合并。
+第 168 题可以从原始输入生成初始方案，再从任意可行方案继续搜索。下例先生成初始解，再使用种子 17 优化一轮，最后合并并验分。
 
 ```powershell
-$inputFile = "../problem_168/input.json"
-./build/planner.exe $inputFile build/start.json 0 - 0
-./build/planner.exe $inputFile build/next.json 17 build/start.json 1
-./build/merge.exe $inputFile build/start.json build/merged.json build/next.json
-./build/check_plan.exe $inputFile build/merged.json
+$scenario = "../problem_168/input.json"
+./build/planner.exe $scenario build/start.json 0 - 0
+./build/planner.exe $scenario build/next.json 17 build/start.json 1
+./build/merge.exe $scenario build/start.json build/merged.json build/next.json
+./build/check_plan.exe $scenario build/merged.json
 ```
 
-[优化器](problem_168/optimizer.h)轮流尝试修复新生顺序断点、同伴距离和已发住房安排。[跨年退火](problem_168/corridor.h)以一段连续住宿为单位交换房间。[计分器](problem_168/ranking_search.h)在导出前重算总分。[合并程序](problem_168/merge.cpp)把涉及同一学生或同一学年同一房间的变动分组，整组试算后只接受能降分的组合。
+## 复验最终方案
 
-**124996 来自多轮搜索。** 单次运行不会自动得到这一成绩。本地 `choices.json` 保存最后两条搜索分支的共同安排和分歧，只有分歧项需要两间候选房。以下命令从这些候选复现最后一次合并，不读取提交文件。
+原始输入、逐人分房结果、候选数据和搜索备份均保留在本地。仅有题包时可按上一节从头生成。要精确复现 122000，还需要最终版本的 `choices.json`。它记录最后两份候选中相同的安排及有分歧的房间选项。
+
+以下命令用 [merge.cpp](problem_168/merge.cpp) 重建结果，再与本地提交文件比较。课程原版检查器应输出 `ok penalty=122000`，散列比较应返回 `True`。
 
 ```powershell
-./build/merge.exe ../problem_168/input.json ../problem_168/choices.json build/final.json
-./build/check_plan.exe ../problem_168/input.json build/final.json
-Get-FileHash build/final.json
+$case = "../problem_168"
+./build/merge.exe "$case/input.json" "$case/choices.json" build/final.json
+../problem_163/tools/check_plan.exe "$case/input.json" build/final.json
+(Get-FileHash build/final.json).Hash -eq (Get-FileHash "$case/output1.json").Hash
 ```
 
-原版检查器给出 `ok penalty=124996`。Windows 下复现文件的 SHA-256 为 `a95745b1a4dd5763b7f542d29338d159a3627946f987e544181216154239da1a`。换行符不同会改变文件哈希。
+最终提交文件的 SHA-256 为 `25837839a79c89629aa6e604e7bf3ff79d8fdccb9a86de13a64c9660dc0baa36`。
 
 ## 回归测试
 
-```powershell
-python -B tests/run.py
-python -B tests/run.py .. --full
-```
+[测试入口](tests/run.py)使用 Python 3 调用 g++ 和课程检查器，编译产物写入临时目录。
 
-第一条不需要课程数据，穷举核对 1400 组匹配并测试约束检查。第二条还会重新编译、生成并检查六道题，测试继续搜索、合并和随机练习数据。若本地有 `choices.json`，还会复现最终方案并逐字节对比提交文件。测试在独立临时目录运行。
+| 命令 | 覆盖范围 |
+| --- | --- |
+| `python -B tests/run.py` | 小规模匹配穷举和约束检查 |
+| `python -B tests/run.py --full` | 增加自建校园的换床、维修、楼层、新生队列和合并测试，无需题包 |
+| `python -B tests/run.py .. --full` | 再检查六道原题和随机练习数据。有本地候选时也核对最终重放结果 |

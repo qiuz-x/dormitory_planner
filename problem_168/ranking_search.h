@@ -139,7 +139,10 @@ struct RankingSearch {
             const auto& mates=t?years[t-1].people[old]:previousPeople[old];
             bool activeMate=false, together=false;
             for(int j : mates) if(j!=i && v.room[j]>=0) {
-                activeMate=true; if(v.room[j]==r) together=true;
+                activeMate=true;
+                // A room trial can remove j from the roster before j has a new room.
+                const auto& row=v.people[r];
+                if(find(row.begin(),row.end(),j)!=row.end())together=true;
             }
             lost=activeMate && !together;
             if(lost) cost+=a.keepCost;

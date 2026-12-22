@@ -2,6 +2,7 @@
 // A search variable is a full stay. One mask describes every stay in a room.
 #include "ranking_search.h"
 #include <cstdint>
+#include <array>
 
 using Mask=uint64_t;
 Mask bit(int j) {return Mask(1)<<j;}
@@ -65,7 +66,15 @@ struct Corridor : RankingSearch {
         stays.push_back({i,a,b,r});
         lo=min(lo,a);hi=max(hi,b);
     }
-    int weight(int i,int j) const {
+    // Only proposals use these prices. trySteps always charges the
+    // original weights, even during a guided search.
+    virtual int orderPrice(int i,int r,int q) const {
+        return (i==focus?1+extra:1)*edge(r,q);
+    }
+    virtual int offerPrice(int,int i) const {
+        return (i==friendA && friendB<0 ? 1+extra:1)*offerW;
+    }
+    virtual int weight(int i,int j) const {
         if((i==friendA && j==friendB) || (i==friendB && j==friendA))return peerW*(1+extra);
         return peerW;
     }
@@ -75,10 +84,10 @@ struct Corridor : RankingSearch {
         for(int k=s.lo;k<=s.hi;++k) {
             const auto& y=years[k];
             if(!y.beds[r] || !y.floorCount[y.dept[i]][floor[r]])return INF;
-            if(y.offered[i]>=0 && y.offered[i]!=r)fee+=(i==friendA && friendB<0 ? 1+extra:1)*offerW;
+            if(y.offered[i]>=0 && y.offered[i]!=r)fee+=offerPrice(k,i);
             int a=y.prevId[i],b=y.nextId[i];
-            if(a>=0 && !active(a,k))fee+=(a==focus?1+extra:1)*edge(y.room[a],r);
-            if(b>=0 && !active(b,k))fee+=(i==focus?1+extra:1)*edge(r,y.room[b]);
+            if(a>=0 && !active(a,k))fee+=orderPrice(a,y.room[a],r);
+            if(b>=0 && !active(b,k))fee+=orderPrice(i,r,y.room[b]);
             for(int p:peers[i])if(y.room[p]>=0 && !active(p,k))fee+=weight(i,p)*dist(r,y.room[p]);
         }
         if(s.hi+1<(int)years.size() && years[s.hi+1].room[i]>=0) {
@@ -215,11 +224,33 @@ struct Corridor : RankingSearch {
             for(auto l:links[j]) {
                 if(j==l.b && (changed&bit(l.a)))continue;
                 int r=doors[place[l.a]].r,q=doors[place[l.b]].r;
-                fee+=l.weight ? l.weight*dist(r,q) : (stays[l.a].id==focus?1+extra:1)*edge(r,q);
+                fee+=l.weight ? l.weight*dist(r,q) : orderPrice(stays[l.a].id,r,q);
             }
         }
         return fee;
     }
+    // Price both moving endpoints in one pass through their links.
+    int swapDelta(Mask moved,int a,int b) const {
+        int delta=0;
+        for(Mask v=moved;v;v&=v-1) {
+            int j=first(v);
+            for(auto p:links[j]) {
+                if(j==p.b && (moved&bit(p.a)))continue;
+                int u=place[p.a],w=place[p.b];
+                int r=doors[u].r,q=doors[w].r;
+                if(moved&bit(p.a))u=u==a?b:a;
+                if(moved&bit(p.b))w=w==a?b:a;
+                int x=doors[u].r,y=doors[w].r;
+                if(p.weight)delta+=p.weight*(dist(x,y)-dist(r,q));
+                else {
+                    int i=stays[p.a].id;
+                    delta+=orderPrice(i,x,y)-orderPrice(i,r,q);
+                }
+            }
+        }
+        return delta;
+    }
+    map<int,vector<array<int,256>>> temperatures;
     void exchange(int a,int b,Mask moved) {
         doors[a].people^=moved;doors[b].people^=moved;
         for(Mask v=moved;v;v&=v-1)place[first(v)]^=a^b;
@@ -242,10 +273,16 @@ struct Corridor : RankingSearch {
         best=place;
         int energy=0,record=0;
         // Cool to zero and finish with three greedy sweeps.
+        auto& table=temperatures[heat];
+        if(table.empty()) {
+            table.resize(24);
+            for(int j=0;j<24;++j) {
+                double temp=heat*max(0,21-j)/21.0;
+                for(int k=0;k<256;++k)table[j][k]=int(-temp*log((k+0.5)/256.0));
+            }
+        }
         for(int cycle=0;cycle<24;++cycle) {
-            double temp=heat*max(0,21-cycle)/21.0;
-            int threshold[256];
-            for(int k=0;k<256;++k)threshold[k]=int(-temp*log((k+0.5)/256.0));
+            const auto& threshold=table[cycle];
             for(int it=0;it<sweeps;++it) {
                 int i=pick(n),a=place[i],b=pick(m);
                 int j=pick(2)?earlier[i]:later[i];
@@ -306,13 +343,9 @@ struct Corridor : RankingSearch {
                 if(fb>=INF)continue;
                 int fa=roomPrice(a,x^move);
                 if(fa>=INF)continue;
-                int delta=fa+fb-fee[a]-fee[b]-linkCost(move);
+                int delta=fa+fb-fee[a]-fee[b]+swapDelta(move,a,b);
+                if(delta>0 && delta>threshold[pick(256)])continue;
                 exchange(a,b,move);
-                delta+=linkCost(move);
-                if(delta>0 && delta>threshold[pick(256)]) {
-                    exchange(a,b,move);
-                    continue;
-                }
                 energy+=delta;fee[a]=fa;fee[b]=fb;
                 if(energy<=record) {best=place;record=energy;}
             }
