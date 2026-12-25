@@ -366,7 +366,7 @@ struct Corridor : RankingSearch {
     }
     struct Target {int year,person,room;};
     // Start at a broken link and expand along the intake sequence and the hall.
-    void region(Target task,int width,int sweeps,int heat) {
+    void region(Target task,int width,int sweeps,int heat,const vector<int>* reference=nullptr) {
         int t=task.year,seed=task.person;
         const auto& y=years[t];
         int r=y.room[seed],q=task.room;
@@ -382,7 +382,26 @@ struct Corridor : RankingSearch {
             roomAt[a]=doors.size();
             doors.emplace_back();doors.back().r=a;
         };
-        open(r);open(q);open(right[r]);open(left[q]);
+        open(r);open(q);
+        if(reference) {
+            // Follow displaced residents to their rooms in the other plan.
+            // Leave space for neighbours on the original corridor.
+            auto follow=[&](int i) {
+                int a=(*reference)[i];
+                if(a>=0 && c.rooms[a].block==c.rooms[r].block)open(a);
+            };
+            follow(seed);
+            int mate=task.room<0?y.nextId[seed]:friendB;
+            if(mate>=0)follow(mate);
+            for(int a=0;a<int(doors.size()) && int(doors.size())<width-3;++a) {
+                int before=doors.size();
+                for(int i:y.people[doors[a].r]) {
+                    follow(i);
+                    if(int(doors.size())>before)break;
+                }
+            }
+        }
+        open(right[r]);open(left[q]);
         if(task.room>=0) {open(left[r]);open(right[q]);}
         if(friendB>=0) {
             for(int i:{friendA,friendB}) {

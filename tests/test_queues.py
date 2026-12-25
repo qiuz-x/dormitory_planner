@@ -80,4 +80,11 @@ def check_guided(exe, checker, work):
         assert score(end) == optimum
         subprocess.run([exe, src, start, end, str(seed), "history", "400", "250", "30", "2"], check=True)
         assert score(end) == optimum
-    print("Guided search and late acceptance reached the enumerated minimum", optimum)
+    reference = work / "guided-reference.json"
+    other = dict(zip(residents, "ACBDEFGH"))
+    rows = [dict(year=y, placements=other) for y in (2031, 2032)]
+    reference.write_text(json.dumps(dict(case_id="ordered", years=rows)))
+    assert optimum < score(reference) < score(start)
+    subprocess.run([exe, src, start, end, "23", "9", "400", "15", "600", "2", reference], check=True)
+    assert score(end) == optimum
+    print("Guided search, reference search and late acceptance reached the enumerated minimum", optimum)

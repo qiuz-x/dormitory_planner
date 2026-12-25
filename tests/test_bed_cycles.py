@@ -33,7 +33,7 @@ def instance(name, rooms, residents, years, previous, offers, surveys):
                 resident_survey=surveys, survey_priority_multiplier=2)
 
 
-def check_cycles(exe, checker, work):
+def check_cycles(exe, checker, work, inbound=None):
     scenario, start, result = (work / s for s in ["small.json", "start.json", "result.json"])
 
     def score(path):
@@ -46,6 +46,12 @@ def check_cycles(exe, checker, work):
         start.write_text(json.dumps(dict(case_id=data["case_id"], years=rows)))
         baseline = score(start)
         assert baseline > 0
+        if inbound:
+            run([inbound, scenario, start, result, "7", "3", "12"], check=True)
+            reverse_score = score(result)
+            assert reverse_score <= baseline
+            if data["case_id"] in ("consecutive-stays", "three-rooms"):
+                assert reverse_score == optimum
         for i, j in combinations(swaps, 2):
             p = dict(rows[0]["placements"])
             p[i], p[j] = p[j], p[i]

@@ -46,7 +46,7 @@ def test(work, data, full):
 
     checker = build("course-tools/tools/check_plan.cpp")
     cycles = build("experiments/bed_cycles.cpp")
-    check_cycles(cycles, checker, work)
+    check_cycles(cycles, checker, work, build("experiments/inbound.cpp"))
     check_linked_cycles(build("experiments/linked_cycles.cpp"), checker, work)
     check_gather(build("experiments/gather.cpp"), checker, work)
     check_reschedule(build("experiments/reschedule.cpp"), checker, work)
@@ -94,7 +94,7 @@ def test(work, data, full):
         replay = work / "replay.json"
         run(merge, scenario, candidates, replay)
         assert replay.read_bytes() == snapshot.read_bytes()
-        assert score(scenario, replay) <= 122000  # published course result
+        assert score(scenario, replay) <= 121821  # published course result
         print("Exact replay", hashlib.sha256(replay.read_bytes()).hexdigest())
         run(bound, scenario, snapshot, "room")
     if full:

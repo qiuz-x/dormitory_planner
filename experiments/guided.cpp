@@ -60,7 +60,15 @@ struct Guided : Optimizer {
 
     // The saved rooms and survey costs are the baseline for one walk.
     // Commit only the affected entries when the walk ends.
-    vector<vector<int>> rooms,wishes;
+    vector<vector<int>> rooms,wishes,reference;
+    bool betterInReference(Task p) const {
+        auto& y=years[p.year];
+        auto& ref=reference[p.year];
+        int i=p.i,j=p.j;
+        if(j==Order)return !edge(ref[i],ref[y.nextId[i]]);
+        if(j==Offer)return ref[i]==y.offered[i];
+        return dist(ref[i],ref[j])<dist(y.room[i],y.room[j]);
+    }
     vector<Task> losses(bool commit) {
         vector<Task> out;
         set<pair<int,int>> seen;
@@ -107,7 +115,9 @@ struct Guided : Optimizer {
             friendA=i;friendB=j;
             r=j==Offer?y.offered[i]:y.room[j];
         }
-        region({p.year,i,r},width-2+pick(5),sweeps,3+pick(4));
+        const vector<int>* other=nullptr;
+        if(!reference.empty() && pick(3))other=&reference[p.year];
+        region({p.year,i,r},width-2+pick(5),sweeps,3+pick(4),other);
         priority=friendA=friendB=-1;
     }
 
@@ -173,6 +183,8 @@ struct Guided : Optimizer {
         for(int t=0;t<int(years.size());++t)
             for(int i=0;i<int(years[t].room.size());++i)addTasks(todo,t,i);
         shuffle(todo.begin(),todo.end(),rng);
+        if(!reference.empty())
+            stable_partition(todo.begin(),todo.end(),[&](Task p){return betterInReference(p);});
         for(int k=0;k<min(limit,int(todo.size()));++k)walkFrom(todo[k],barrier*orderW);
         cerr<<"windows "<<windows<<" hits "<<hits<<" kept "<<kept<<endl;
     }
@@ -251,6 +263,11 @@ int main(int argc,char** argv) {
         s.steps=stoi(argv[6]);
         s.lateAcceptance(stoi(argv[7]),stoi(argv[8]),stoi(argv[9]));
     } else {
+        if(argc>10) {
+            Json other;
+            ifstream(argv[10])>>other;
+            for(auto& y:other["years"])s.reference.push_back(campus.readRooms(y["placements"]));
+        }
         s.width=stoi(argv[5]);s.steps=stoi(argv[6]);s.depth=stoi(argv[7]);
         s.run(stoi(argv[8]),stoi(argv[9]));
     }
